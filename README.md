@@ -107,50 +107,45 @@ BLS12-381 G2 coordinates live in Fp2, so each is `real + imaginary·i`. The real
 
 ## Deploying a market
 
-### 1. Deploy the registry and choose the constructor arguments
+### 1. Choose the network and deploy the registry
 
-Deploy `PublicBreakRegistry` once per network and reuse it across markets, including independent challenges. Verify the registry’s runtime bytecode before trading: a market reads its configured registry for settlement, and records on other registries or chains don’t count. A new market cannot be opened for a group with a break already recorded in its registry.
-
-```solidity
-constructor(uint256 network, uint64 deadline, uint160 initialSqrtPriceX96, Curves.Id curve, address anchor, PublicBreakRegistry registry)
-```
-
-| Argument              | Meaning                                                                                                                                       |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `network`             | Chain id: `1` (mainnet) or `11155111` (Sepolia). Must equal the deploying chain; selects USDC and the PoolManager.                            |
-| `deadline`            | UNIX timestamp when trading ends                                                                                                              |
-| `initialSqrtPriceX96` | Opening price of the YES/USDC pool (see step 3)                                                                                               |
-| `curve`               | Curve id from the table above                                                                                                                 |
-| `anchor`              | `address(0)` for a new, independent challenge, or an existing market's address to reuse its challenge (see [Linked markets](#linked-markets)) |
-| `registry`            | Address of the deployed `PublicBreakRegistry`; must match the anchor’s registry in a linked market.                                           |
-
-### 2. Mine a CREATE2 salt for the hook address
-
-The market is also its own Uniswap v4 hook, so its address must satisfy:
-
-```
-uint160(address) & 0x3fff == 0x2a80
-```
-
-Compute the init-code hash from the exact creation bytecode plus the ABI-encoded constructor arguments, then find a salt with Foundry:
+Run from the repository root after installing dependencies with `npm ci --ignore-scripts`. Use [Foundry](https://getfoundry.sh/) with Osaka support and an encrypted keystore account or hardware wallet for signing. Set `DEPLOYER` to the signer's address. Choose the chain and matching RPC:
 
 ```sh
-cast create2 --deployer <factory> --init-code-hash <hash> --ends-with 2a80
+# Sepolia
+CHAIN_ID=11155111
+RPC_URL="$SEPOLIA_RPC_URL"
+
+# For mainnet, use these two assignments instead:
+# CHAIN_ID=1
+# RPC_URL="$MAINNET_RPC_URL"
 ```
 
-Deploy through the same factory you mined against. The constructor initializes the pool in the same transaction.
+Deploy `PublicBreakRegistry` only once per network and reuse it for independent and linked markets. Skip this step if you already have the registry address. Simulate before broadcasting:
 
-### 3. Set the opening price
+```sh
+forge script script/Deploy.s.sol:DeployRegistry --sig 'run(uint256)' "$CHAIN_ID" \
+  --rpc-url "$RPC_URL" --sender "$DEPLOYER"
+```
 
-The price argument is `floor(2^96 × sqrt(raw token1 per token0))`. YES and USDC both have six decimals.
+To send the transaction, repeat with `--broadcast --account "$FOUNDRY_ACCOUNT"` (or `--broadcast --ledger` for a Ledger). Wait for confirmation, then set `REGISTRY` to the confirmed address, not a dry-run prediction. The market script checks that the registry bytecode matches the local build. Publish and verify the registry source so traders can check it too. Breaks recorded on a different registry or chain do not count.
 
-1. Predict the YES token address. It is the market's first CREATE (nonce 1) from the mined market address.
-2. Work out which token sorts first. For a desired YES price of `p` USDC, use the ratio `p` if YES sorts first, or `1/p` if USDC sorts first.
-3. If the ordering is not what you assumed, mine another salt with the same init code.
+### 2. Deploy a market
 
-The opening price must be strictly between 0 and 1 USDC per YES.
+Set `DEADLINE` to a future Unix timestamp in seconds, `CURVE_ID` to a curve from the table above, and `PRICE_MICROS` to the opening USDC price per YES in millionths (e.g. `10000` for `0.01` USDC). The script accepts `1` through `999999`. Pass the zero address as `ANCHOR` for a new challenge, or the existing anchor address for a [linked market](#linked-markets). A linked market must use the anchor's registry.
 
-### 4. Seed liquidity
+```sh
+forge script script/Deploy.s.sol:DeployMarket \
+  --sig 'run(uint256,uint64,uint8,uint24,address,address,uint256)' \
+  "$CHAIN_ID" "$DEADLINE" "$CURVE_ID" "$PRICE_MICROS" "$REGISTRY" "$ANCHOR" 0 \
+  --rpc-url "$RPC_URL" --sender "$DEPLOYER"
+```
+
+The script rejects a chain ID mismatch, checks the chain's USDC, Uniswap v4 PoolManager and canonical CREATE2 factory, and mines an address whose low 14 bits are `0x2a80` and whose predicted YES token sorts before USDC. That makes the starting ratio USDC per YES, encoded as `floor(2^96 × sqrt(PRICE_MICROS / 1_000_000))`. The pool is initialized in the same transaction as deployment. The script prints the market and token addresses, pool ID, encoded opening price and CREATE2 salt. If the predicted market is already deployed, use that deployment or intentionally choose a different salt start (the last argument).
+
+After reviewing the simulation, repeat with the same arguments and signing flags used for the registry broadcast. Check the transaction receipt and verify the deployed contracts before publishing the market addresses. The opening-price check is a deployment guard, not a cap on subsequent trades.
+
+### 3. Seed liquidity
 
 Anyone can provide liquidity while trading is open:
 
