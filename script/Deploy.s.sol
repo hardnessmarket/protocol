@@ -13,6 +13,8 @@ import {Curves} from "../src/Curves.sol";
 import {HardnessMarket} from "../src/HardnessMarket.sol";
 import {PublicBreakRegistry} from "../src/PublicBreakRegistry.sol";
 
+/// @dev For Etherscan source verification, run with Forge's `--broadcast --verify --verifier etherscan`.
+/// Forge submits verification after mining; the Solidity script only prepares the deployment transactions.
 abstract contract DeploymentScript is Script {
     error WrongChain(uint256 expected, uint256 actual);
 

@@ -145,7 +145,13 @@ The script rejects a chain ID mismatch, checks the chain's USDC, Uniswap v4 Pool
 
 After reviewing the simulation, repeat with the same arguments and signing flags used for the registry broadcast. Check the transaction receipt and verify the deployed contracts before publishing the market addresses. The opening-price check is a deployment guard, not a cap on subsequent trades.
 
-### 3. Seed liquidity
+### 3. Verify the deployed contracts on Etherscan
+
+To deploy and verify in one step, set `ETHERSCAN_API_KEY` privately in your terminal and append `--verify --verifier etherscan` to each **broadcast** invocation of `forge script` above. Do not add `--verify` to a dry run: it can broadcast transactions even without an explicit `--broadcast` flag.
+
+Forge submits verification after the receipts are available. `DeployRegistry` verifies the registry; `DeployMarket` verifies the CREATE2 market and the YES and NO tokens created by its constructor. If you reuse a registry, it won't be verified again by the market script. For contracts already deployed, use `forge verify-contract` instead of sending another deployment transaction.
+
+### 4. Seed liquidity
 
 Anyone can provide liquidity while trading is open:
 
